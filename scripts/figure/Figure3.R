@@ -47,6 +47,7 @@ save_pdf <- function(plot, file_pdf,
                      dpi      = 300) {
   w_in <- cm_to_in(width_cm)
   h_in <- w_in * aspect
+  dir.create(dirname(file_pdf), recursive = TRUE, showWarnings = FALSE)
   ggplot2::ggsave(
     filename  = file_pdf,
     plot      = plot,
@@ -278,7 +279,7 @@ figure_3  # view in RStudio
 # save as PNAS-style single-column 4-panel figure
 save_pdf(
   plot     = figure_3,
-  file_pdf = "figures/figure3.pdf",
+  file_pdf = "figures/pdfs/figure3.pdf",
   width_cm = 20,
   aspect   = FIG_ASPECT
 )

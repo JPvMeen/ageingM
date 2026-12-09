@@ -4,7 +4,7 @@ mortality_reference_year_offset = 5.0
 R0_vals = [1.5, 1.75, 2, 2.5, 3, 3.5, 4, 4.5, 5, 7.5, 10, 12.5, 15, 17.5, 20]
 include(joinpath(@__DIR__, "..", "models", "ageing_general_model.jl"))
 using Plots
-figures_dir = joinpath(base_dir, "figures")
+figures_dir = joinpath(base_dir, "figures", "pdfs")
 mkpath(figures_dir)
 
 #########################################################################

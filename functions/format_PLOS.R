@@ -68,7 +68,7 @@ plos_outer_border <- function(plot) {
 
 # Export both formats with identical dimensions and 2-point outer whitespace.
 # filename is a stem WITHOUT extension, e.g. "figures/figure6".
-# PDF is the companion preview; TIFF is the submission format.
+# PDF is the companion preview (pdfs/); TIFF is the submission format (tifs/).
 # Choose the final submission filename to match the journal/caption numbering.
 save_plos <- function(plot, filename,
                       width_cm = FIG_W_CM, aspect = FIG_ASPECT,
@@ -83,10 +83,13 @@ save_plos <- function(plot, filename,
   if (grepl("\\.(pdf|tif|tiff)$", filename, ignore.case = TRUE)) {
     stop("Supply a filename stem without .pdf or .tif.")
   }
-  dir.create(dirname(filename), recursive = TRUE, showWarnings = FALSE)
+  pdf_dir <- file.path(dirname(filename), "pdfs")
+  tif_dir <- file.path(dirname(filename), "tifs")
+  dir.create(pdf_dir, recursive = TRUE, showWarnings = FALSE)
+  dir.create(tif_dir, recursive = TRUE, showWarnings = FALSE)
   plot_export <- plos_outer_border(plot)
-  pdf_file <- paste0(filename, ".pdf")
-  tif_file <- paste0(filename, ".tif")
+  pdf_file <- file.path(pdf_dir, paste0(basename(filename), ".pdf"))
+  tif_file <- file.path(tif_dir, paste0(basename(filename), ".tif"))
   showtext::showtext_opts(dpi = dpi)
 
   ggplot2::ggsave(pdf_file, plot = plot_export, device = grDevices::cairo_pdf,

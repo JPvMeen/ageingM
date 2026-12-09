@@ -35,7 +35,7 @@ The repository separates shared model code, simulation runs, and figure scripts:
 - `scripts/runs/` — Short Julia scenario entry points for general ageing and influenza simulations.
 - `scripts/figure/` — Figure-generation scripts named `Figure1.R` to `Figure7.R`, with superseded figure versions in `scripts/figure/archive/`.
 - `output/` or `outputs/` — Generated simulation results, including mortality and YLL calculations.
-- `figures/` — Generated plots and heatmaps.
+- `figures/pdfs/` and `figures/tifs/` — Generated PDF and TIFF plots and heatmaps.
 
 ### Scenarios
 
@@ -155,7 +155,7 @@ julia --project=. scripts/runs/ageing_influenza_timeseries.jl 1.5 0.5 91
 ### Output
 
 - Mortality, years-of-life-lost (YLL), and time-series results are saved as scenario-specific CSV files in `output/`.
-- Figure-generation scripts in `scripts/figure/` write plots to `figures/`.
+- Figure-generation scripts in `scripts/figure/` write PDF plots to `figures/pdfs/` and TIFF plots to `figures/tifs/` (where supported).
 - Generated output files and figures are ignored by Git and can be regenerated independently.
 
 ## Dependencies
