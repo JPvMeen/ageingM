@@ -53,7 +53,7 @@ for outcome in ("mortality", "yll")
         grid = select(df, :beta, :nu, :first_age)
         sort!(grid, [:beta, :nu, :first_age])
         if expected_grids === nothing
-            expected_grids = grid
+            global expected_grids = grid
         else
             isequal(grid, expected_grids) || error("Parameter grids differ in $(input_path)")
         end

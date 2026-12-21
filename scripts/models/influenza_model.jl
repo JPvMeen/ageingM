@@ -31,6 +31,7 @@ using LinearAlgebra
 using LinearAlgebra: BLAS
 using Dates
 using Base.Threads
+using Statistics
 
 println("Julia threads : ", Threads.nthreads())
 println("BLAS threads  : ", BLAS.get_num_threads())
@@ -41,7 +42,11 @@ data_dir    = joinpath(base_dir, "data")
 output_dir  = joinpath(base_dir, "output")
 
 # time-age grid 
-tmin, tmax  = 0.0, 250.0  # 200.0 for sweeps, 250 for runs 
+# Default simulation periods (years)
+tmin = 0.0
+burnin_years = 200.0
+collection_years = 50.0
+tmax = tmin + burnin_years + collection_years
 amin, amax  = 0.0, 120.0
 da          = 0.1
 age_points  = collect(amin:da:(amax-da))
@@ -125,9 +130,7 @@ end
 # seasonal natural waning 
 # seasons are [n, n+1), with influenza season action
 # we draw season-specific durations from Uniform(2, 7) years
-# season_edges = collect(tmin:1.0:tmax)  # edges at each integer year
-season_edges = collect(tmin - 3.0/12.0 : 1.0 : tmax + 9.0/12.0) # shift edges to start in October
-const NSEAS = length(season_edges) - 1
+
 
 struct AlphaSched
     edges::Vector{Float64}   # season edges of length NSEAS+1
@@ -147,7 +150,13 @@ end
     return as.rates[s]
 end
 
-const ALPHA_SCHED = build_alpha_sched(season_edges; seed=97)
+function make_alpha_sched(tmin, tmax; seed=97)
+    season_edges = collect(
+        (tmin - 3.0/12.0):1.0:(tmax + 9.0/12.0)
+    )
+
+    return build_alpha_sched(season_edges; seed=seed)
+end
 
 # vaccination schedule (time window + age mask)
 # 1 if age in [first_age, end_age], else 0
@@ -311,7 +320,14 @@ function life_expectancy(t0, age0, a0, a1, a2, twarmup)
 end
 
 # precalculate life expectancy at each age point at tmax
-life_exp = [life_expectancy(tmax, a, -5.054, -0.006121, 0.04695, 500.0) for a in age_points]
+function make_life_exp(t_end)
+    return [
+        life_expectancy(
+            t_end, a, -5.054, -0.006121, 0.04695, 500.0
+        )
+        for a in age_points
+    ]
+end
 
 # initial conditions
 N0            = 200000.0
@@ -328,27 +344,69 @@ end
 
 
 # single run function
-function run_one!(β::Float64, ν::Float64, first_age::Float64, forcing::Float64)
-    # vaccination schdule, t_v=200 represents no vccination
-    mask = first_age == 200.0 ? fill(0.0, n_age) : age_mask_from_first(age_points, first_age, end_age)
-    vac  = VacSched(mask, rate_in_window, camp_width, camp_phase, tmin)  # vaccination allowed from t = tmin
-    cache = ODECache(n_age, age_points, da, N0, gamma, forcing)
-    prob  = ODEProblem(f_pde!, u0, (tmin, tmax), (β, ν, contact_matrix, cache, vac, ALPHA_SCHED))
-    sol   = solve(prob, Tsit5(); reltol=1e-4, abstol=1e-6,  # -3 and -5 yield similar results; -4 and -5 identical
-                  callback=PositiveDomain(), saveat=da, dense=false)
-    
-    # Average annual mortality, YLL and mean age of infection over last fifty years
-    t_start_avg = tmax - 50.0  # last 50 years to average over seasonal variation 
-    idx_last5y = findall(t -> t ≥ t_start_avg, sol.t)
+function run_one!(
+    β::Float64,
+    ν::Float64,
+    first_age::Float64,
+    forcing::Float64;
+    t_end::Float64 = tmax,
+    t_start_avg::Float64 = tmin + burnin_years,
+    alpha_sched = make_alpha_sched(tmin, t_end),
+    life_exp = make_life_exp(t_end)
+)
 
+    # Vaccination schedule
+    mask = first_age == 200.0 ?
+        fill(0.0, n_age) :
+        age_mask_from_first(age_points, first_age, end_age)
+
+    vac = VacSched(
+        mask,
+        rate_in_window,
+        camp_width,
+        camp_phase,
+        tmin
+    )
+
+    cache = ODECache(
+        n_age,
+        age_points,
+        da,
+        N0,
+        gamma,
+        forcing
+    )
+
+    prob = ODEProblem(
+        f_pde!,
+        u0,
+        (tmin, t_end),
+        (β, ν, contact_matrix, cache, vac, alpha_sched)
+    )
+
+    sol = solve(
+        prob,
+        Tsit5();
+        reltol=1e-4,
+        abstol=1e-6,
+        callback=PositiveDomain(),
+        saveat=da,
+        dense=false
+    )
+
+    # Select the collection period
+    idx_collection = findall(t -> t ≥ t_start_avg, sol.t)
+
+    # Initialize outcome vectors
     mort_vals = Float64[]
     yll_vals  = Float64[]
-    mai_vals  = Float64[]         
+    mai_vals  = Float64[]
 
-    I_div_N = zeros(n_age)        
+    # Initialize force-of-infection buffers
+    I_div_N = zeros(n_age)
     FOI     = zeros(n_age)
 
-    for i in idx_last5y
+    for i in idx_collection
         u = sol.u[i]
 
         # state by age
@@ -398,42 +456,147 @@ function run_one!(β::Float64, ν::Float64, first_age::Float64, forcing::Float64
 end
 
 # Sweep includes zero seasonality, the original 5% baseline, and stronger forcing.
-function run_influenza_sweep(; forcing_values=forcing_vals,
-                               output_directory=output_dir,
-                               output_suffix=nothing)
+function run_influenza_sweep(;
+    forcing_values = forcing_vals,
+    beta_values = beta_vals,
+    nu_values = nu_vals,
+    first_ages = first_age_range,
+    burnin = burnin_years,
+    collection = collection_years,
+    output_directory = output_dir,
+    output_suffix = nothing
+)
+
+    # Validate simulation periods
+    burnin = Float64(burnin)
+    collection = Float64(collection)
+
+    isfinite(burnin) && burnin >= 0.0 ||
+        error("Burn-in must be finite and non-negative")
+
+    isfinite(collection) && collection > 0.0 ||
+        error("Collection period must be finite and positive")
+
+    # Simulation horizon
+    t_start_avg = tmin + burnin
+    t_end = t_start_avg + collection
+
+    # Shared objects, calculated once per sweep
+    alpha_sched = make_alpha_sched(tmin, t_end)
+    life_exp = make_life_exp(t_end)
+
     mkpath(output_directory)
+
     stamp = Dates.format(Dates.today(), "yyyymmdd")
     println("Output stamp: ", stamp)
 
-    param_sets = [(β, ν, a0, forcing)
-                  for forcing in forcing_values
-                  for β in beta_vals
-                  for ν in nu_vals
-                  for a0 in first_age_range]
+    # Generate parameter combinations
+    param_sets = [
+        (Float64(β), Float64(ν), Float64(a0), Float64(forcing))
+        for forcing in forcing_values
+        for β in beta_values
+        for ν in nu_values
+        for a0 in first_ages
+    ]
 
-    prog = Progress(length(param_sets); desc="running sweeps", barlen=40, dt=5.0)
+    # Simulation information
+    println("========================================")
+    println("Influenza parameter sweep")
+    println("========================================")
+    println("Vaccination coverage: ", coverage_campaign)
+    println("Seasonal forcing:     ", forcing_values)
+    println("R0 values:            ", beta_values ./ gamma)
+    println("Immunity durations:   ", 1.0 ./ nu_values)
+    println("Vaccination ages:     ", first_ages)
+    println("Burn-in period:       ", burnin, " years")
+    println("Collection period:    ", collection, " years")
+    println("Total simulation:     ", t_end - tmin, " years")
+    println("Collection interval:  ", t_start_avg, "–", t_end)
+    println("Total simulations:    ", length(param_sets))
+    println("========================================")
+
+    # Output filenames
+    collection_tag = isinteger(collection) ?
+        string(Int(collection)) : string(collection)
+
+    coverage_tag = Int(round(100 * coverage_campaign))
+    
+    suffix = isnothing(output_suffix) ?
+        stamp : string(output_suffix)
+
+    mortality_file = joinpath(
+        output_directory,
+        "mortality_influenza_2025_v$(collection_tag)_forcing_sweep_coverage$(coverage_tag)_$(suffix).csv"
+    )
+
+    yll_file = joinpath(
+        output_directory,
+        "yll_influenza_2025_v$(collection_tag)_forcing_sweep_coverage$(coverage_tag)_$(suffix).csv"
+    )
+
+    # Prevent overwriting array-task outputs
+    if !isnothing(output_suffix) &&
+       (isfile(mortality_file) || isfile(yll_file))
+
+        error("Partial sweep result already exists for $(suffix). Inspect or remove it before retrying.")
+    end
+
+    # Run simulations
+    prog = Progress(
+        length(param_sets);
+        desc="running sweeps",
+        barlen=40,
+        dt=5.0
+    )
+
     tuples = ThreadsX.map(enumerate(param_sets)) do (i, ps)
+
         β, ν, a0, forcing = ps
-        result = run_one!(β, ν, a0, forcing)
+
+        result = run_one!(
+            β,
+            ν,
+            a0,
+            forcing;
+            t_end=t_end,
+            t_start_avg=t_start_avg,
+            alpha_sched=alpha_sched,
+            life_exp=life_exp
+        )
+
         next!(prog)
+
         result
     end
 
     df = DataFrame(tuples)
-    df_mort = select(df, :beta, :R0, :nu, :nu_duration_years, :first_age, :force_frac, :total_mortality)
-    df_yll  = select(df, :beta, :R0, :nu, :nu_duration_years, :first_age, :force_frac, :total_yll)
 
-    coverage_tag = Int(round(100 * coverage_campaign))
-    suffix = isnothing(output_suffix) ? stamp : string(output_suffix)
-    mortality_file = joinpath(output_directory, "mortality_influenza_2025_v50_forcing_sweep_coverage$(coverage_tag)_$(suffix).csv")
-    yll_file = joinpath(output_directory, "yll_influenza_2025_v50_forcing_sweep_coverage$(coverage_tag)_$(suffix).csv")
-    # Array-task outputs are unique; never silently overwrite an existing task result.
-    if !isnothing(output_suffix) && (isfile(mortality_file) || isfile(yll_file))
-        error("Partial sweep result already exists for $(suffix). Inspect or remove it before retrying.")
-    end
+    df_mort = select(
+        df,
+        :beta,
+        :R0,
+        :nu,
+        :nu_duration_years,
+        :first_age,
+        :force_frac,
+        :total_mortality
+    )
+
+    df_yll = select(
+        df,
+        :beta,
+        :R0,
+        :nu,
+        :nu_duration_years,
+        :first_age,
+        :force_frac,
+        :total_yll
+    )
+
     CSV.write(mortality_file, df_mort)
     CSV.write(yll_file, df_yll)
 
     println("Finished sweeps: ", nrow(df), " runs.")
+
     return df
 end

@@ -27,7 +27,7 @@ df_mort <- read_csv("output/mortality_influenza_2025_v50_f005_coverage80_2026102
 # prep function (relative mortality)
 prep_for_plot_nu <- function(df, value_col) {
   keep_imm <- c(5, 2, 1, 0.5)   # vaccine-induced immunity (years)
-
+  
   df %>%
     mutate(
       R0            = as.numeric(R0),
@@ -54,8 +54,10 @@ prep_for_plot_nu <- function(df, value_col) {
 
 mortality_df <- prep_for_plot_nu(df_mort, "mortality_abs")
 
+mortality_df %>% arrange(desc(rel)) %>% select(imm_years, R0, vac_start_num, rel) 
+
 # Shared colour scale across all four panels
-rel_limits <- range(mortality_df$rel, na.rm = TRUE)
+rel_limits <- range(mortality_df %>% filter(vac_start_num >= 40) %>% pull(rel), na.rm = TRUE)
 
 rel_breaks <- sort(unique(c(
   rel_limits,
