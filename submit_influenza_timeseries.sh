@@ -10,6 +10,23 @@
 
 set -euo pipefail
 
+# Optional output tag; the default preserves the existing figure filenames.
+# Usage: sbatch submit_influenza_timeseries.sh [output_tag]
+if [[ $# -gt 1 ]]; then
+    echo "Usage: sbatch submit_influenza_timeseries.sh [output_tag]" >&2
+    exit 2
+fi
+output_tag="${1:-figure4_baseline}"
+[[ "$output_tag" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "Invalid output tag: $output_tag" >&2; exit 2; }
+
+run_script="scripts/runs/ageing_influenza_timeseries.jl"
+[[ -f "$run_script" ]] || { echo "Missing run script: $run_script" >&2; exit 2; }
+echo "Run script: $run_script"
+echo "Git revision: $(git rev-parse HEAD 2>/dev/null || printf 'unknown')"
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1 && ! git diff --quiet HEAD --; then
+    echo "Warning: tracked working tree differs from HEAD" >&2
+fi
+
 # ==========================================
 # Parameter combinations
 # ==========================================
@@ -41,6 +58,7 @@ total=$((
 echo "R0 values: ${R0_VALUES[*]}"
 echo "Nu values: ${NU_VALUES[*]}"
 echo "First vaccination ages: ${FIRST_AGES[*]}"
+echo "Output tag: $output_tag"
 echo "Total simulations: $total"
 echo ""
 
@@ -87,8 +105,8 @@ for R0 in "${R0_VALUES[@]}"; do
                 --startup-file=no \
                 --project=. \
                 --threads="${SLURM_CPUS_PER_TASK}" \
-                scripts/runs/ageing_influenza_timeseries.jl \
-                "$R0" "$nu" "$first_age_s"
+                "$run_script" \
+                "$R0" "$nu" "$first_age_s" "$output_tag"
 
             sim_elapsed=$((SECONDS - sim_start))
 
