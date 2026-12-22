@@ -49,7 +49,6 @@ mkpath(output_dir)
 
 # time-age parameters
 tmin, tmax  = 0.0, 200.0                                   # simulation duration (years)
-twarm       = 200.0                                        # warmup period (years) - this impacts YLL
 amin, amax  = 0.0, 120.0                                   # age range (years)
 da          = 0.1                                          # age discretisation (years)
 age_points  = collect(amin:da:(amax-da))
@@ -181,7 +180,7 @@ function ODECache(n_age::Int, age_points::Vector{Float64}, da::Float64, N0::Floa
         -5.054,     # mu_a0
         -0.006121,  # mu_a1
         0.04695,    # mu_a2
-        twarm       
+        Inf       
     )
 end
 
@@ -294,7 +293,7 @@ end
 
 # precompute life expectancy at tmax (on the grid)
 #life_exp = [life_expectancy(tmax, a) for a in age_points]
-life_exp = [life_expectancy(tmax, a, -5.054, -0.006121, 0.04695, 150.0) for a in age_points]
+life_exp = [life_expectancy(0.0, a, -5.054, -0.006121, 0.04695, 150.0) for a in age_points]
 
 # seasonal forcing function 
 forcing(t) = 1 + force_frac*cos(2π*t)
