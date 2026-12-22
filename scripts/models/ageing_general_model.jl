@@ -264,23 +264,6 @@ function f_optim!(du,u,p,t)
 end
 
 # cohort life expectancy based on mu(t,a) from current time to end of life
-#=
-function life_expectancy(t0, age0)
-    # conditional survival from age 0 to x at time t0 + (x-age  0)
-    cond_surv(x_age) = begin
-        # integrate hazard over age from age0 to x_age
-        #integral_hz, _ = quadgk(a -> mu(t0 + (a - age0), a), age0, x_age; rtol=1e-6)
-        integral_hz, _ = quadgk(a -> mortality(t0 + (a - age0), a, -5.054, -0.006121, 0.04695, 150.0),
-                        age0, x_age; rtol=1e-6)
-        return exp(-integral_hz)
-    end
-    # integrate to amax
-    integral_surv, _ = quadgk(cond_surv, age0, amax; rtol=1e-6)
-    return integral_surv
-end
-=#
-
-# new function, based on inline mortality
 function life_expectancy(t0, age0, a0, a1, a2, twarmup)
     cond_surv(x_age) = begin
         integral_hz, _ = quadgk(a -> mortality(t0 + (a - age0), a, a0, a1, a2, twarmup),
