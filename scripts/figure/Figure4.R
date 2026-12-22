@@ -1,18 +1,3 @@
-################################################################################
-# Copyright (C) 2025  Michiel van Boven
-#
-# This program is free software: you can redistribute it and/or modify it under
-# the terms of the GNU Affero General Public License as published by the Free
-# Software Foundation, either version 3 of the License, or any later version.
-#
-# This program is distributed in the hope that it will be useful, but 
-# WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY 
-# or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU License for more details.
-#
-# You should have received a copy of the GNU Affero General Public License
-# along with this program.  If not, see <https://www.gnu.org/licenses/>.
-################################################################################
-
 # packages
 packages <- c(
   "ggplot2", "dplyr", "tidyr", "readr", "cowplot",
@@ -42,8 +27,15 @@ sci_fmt <- function(x) {
 
 #df_ts <- read_csv("data/time_series_influenza_2025_20251117.csv")
 #df_ta <- read_csv("data/time_age_influenza_2025_20251117.csv")
-df_ts <- read_csv("output/time_series_influenza_2025_coverage80_20261020.csv")
-df_ta <- read_csv("output/time_age_influenza_2025_coverage80_20261020.csv")
+output_tag <- "figure4_baseline"
+first_age_s <- 60  # original Figure 4 baseline (R0 = 3.0)
+R0_single <- 3.0
+fva_tag <- paste0("fva", gsub(".", "p", as.character(first_age_s), fixed = TRUE))
+R0_tag <- paste0("R0_", gsub(".", "p", as.character(R0_single), fixed = TRUE))
+nu_single <- 0.5  # waning rate per year; 0.5 = 2 years of immunity
+nu_tag <- paste0("nu_", gsub(".", "p", as.character(nu_single), fixed = TRUE))
+df_ts <- read_csv(paste0("output/time_series_", output_tag, "_", fva_tag, "_", R0_tag, "_", nu_tag, ".csv"))
+df_ta <- read_csv(paste0("output/time_age_", output_tag, "_", fva_tag, "_", R0_tag, "_", nu_tag, ".csv"))
 
 t_ref <- 150
 

@@ -1,18 +1,3 @@
-################################################################################
-# Copyright (C) 2025  Michiel van Boven
-#
-# This program is free software: you can redistribute it and/or modify it under
-# the terms of the GNU Affero General Public License as published by the Free
-# Software Foundation, either version 3 of the License, or any later version.
-#
-# This program is distributed in the hope that it will be useful, but 
-# WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY 
-# or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU License for more details.
-#
-# You should have received a copy of the GNU Affero General Public License
-# along with this program.  If not, see <https://www.gnu.org/licenses/>.
-################################################################################
-
 # packages
 packages <- c(
   "ggplot2", "dplyr", "tidyr", "readr", "cowplot",
@@ -31,47 +16,55 @@ lapply(packages, library, character.only = TRUE)
 
 source("functions/format_PLOS.R")
 
-##########################################
-# Figure 5. Influenza mortality heatmaps #
-##########################################
+###########################################
+# Figure 2. Relative mortality (no demog.)
+###########################################
 
-# mortality results for influenza A
-read_csv("output/mortality_influenza_2025_v50_f005_coverage80_20261020.csv") %>%
-  rename(vac_start = first_age, mortality_abs = total_mortality) %>%
-  filter(vac_start >= 40)
+# sweep results (mortality)
+# old: _da01_20251023.csv; new: _nu02_20251119.csv
+df_mort <- read_csv("./output/mortality_2025_nuhalf_20261002.csv") %>%
+  rename(vac_start = vac_age, mortality_abs = total_mortality)
 
-# prep function (relative mortality)
-prep_for_plot_nu <- function(df, value_col) {
-  keep_imm <- c(5, 2, 1, 0.5)   # vaccine-induced immunity (years)
-
+# helper: prepare mortality data (relative to no-vacc baseline)
+prep_for_plot <- function(df, value_col) {
+  keep_alphas <- c(0.02, 0.05, 0.1, 0.2)   # waning rates (1 / immune years)
+  
   df %>%
     mutate(
-      R0            = as.numeric(R0),
-      vac_start_num = as.numeric(vac_start),
-      imm_years     = as.numeric(nu_duration_years),
-      is_no_vacc    = vac_start_num >= 130
+      alpha         = as.numeric(alpha),
+      beta          = as.numeric(beta),
+      vac_start_num = as.numeric(vac_start)
     ) %>%
-    filter(imm_years %in% keep_imm) %>%
-    group_by(imm_years, R0) %>%
+    filter(alpha %in% keep_alphas) %>%
     mutate(
-      baseline = if (any(is_no_vacc)) .data[[value_col]][which(is_no_vacc)[1]] else NA_real_
+      R0    = factor(beta / 50, levels = sort(unique(beta / 50))),
+      is_no = vac_start_num >= 130      # sentinel for "no vaccination"
+    ) %>%
+    group_by(alpha, R0) %>%
+    mutate(
+      baseline = if (any(is_no)) .data[[value_col]][which(is_no)[1]] else NA_real_
     ) %>%
     ungroup() %>%
-    filter(!is_no_vacc, dplyr::between(vac_start_num, 0, 100)) %>%
+    # now allow up to 100 yr for the axis
+    filter(!is_no, dplyr::between(vac_start_num, 0, 100)) %>%
     tidyr::drop_na(baseline) %>%
     mutate(
-      rel       = .data[[value_col]] / baseline,
-      R0_factor = factor(sprintf("%g", R0),
-                         levels = sprintf("%g", sort(unique(R0)))),
-      imm_label = factor(paste0("Immunity: ", imm_years, " yr"),
-                         levels = paste0("Immunity: ", rev(keep_imm), " yr"))
+      imm_years = 1 / alpha,
+      imm_label = factor(
+        paste0("Immunity: ", imm_years, " yr"),
+        levels = c("Immunity: 5 yr",
+                   "Immunity: 10 yr",
+                   "Immunity: 20 yr",
+                   "Immunity: 50 yr")
+      )
     )
 }
 
-mortality_df <- prep_for_plot_nu(df_mort, "mortality_abs")
+mort_df <- prep_for_plot(df_mort, "mortality_abs") %>%
+  mutate(rel = mortality_abs / baseline)
 
 # Shared colour scale across all four panels
-rel_limits <- range(mortality_df$rel, na.rm = TRUE)
+rel_limits <- range(mort_df$rel, na.rm = TRUE)
 
 rel_breaks <- sort(unique(c(
   rel_limits,
@@ -85,15 +78,14 @@ rel_labels <- formatC(
   drop0trailing = TRUE
 )
 
-# R0 values retained, as in the original Figure 5 script
-r0_keep <- c(1.5, 2, 3, 4, 5)
-r0_ticks_show <- sprintf("%g", r0_keep)
+# R0 tick labels; intermediate values remain visible
+r0_ticks_show <- c("1.5", "2", "3", "4", "5", "10", "15", "20")
 x_lab_R0 <- "\u211B\u2080"
 
 panel_plot_factor <- function(df_sub) {
-  stopifnot(is.factor(df_sub$R0_factor))
+  stopifnot(is.factor(df_sub$R0))
   
-  ggplot(df_sub, aes(x = R0_factor, y = vac_start_num, fill = rel)) +
+  ggplot(df_sub, aes(R0, vac_start_num, fill = rel)) +
     geom_raster(interpolate = TRUE) +
     scale_fill_gradientn(
       colours = c("black","#08306B", "#56B4E9", "white", "#E69F00"),
@@ -111,14 +103,14 @@ panel_plot_factor <- function(df_sub) {
     scale_x_discrete(
       breaks = r0_ticks_show,
       labels = r0_ticks_show,
-      limits = r0_ticks_show,
       expand = c(0, 0),
       drop   = FALSE
     ) +
     scale_y_continuous(
-      breaks = seq(40, 100, 10),
+      breaks = seq(0, 100, 10),
+      limits = c(0, 100),
       expand = c(0, 0),
-      name   = "First vaccination (yr)"
+      name   = "Vaccination age (yr)"
     ) +
     labs(
       x     = x_lab_R0,
@@ -133,20 +125,20 @@ panel_plot_factor <- function(df_sub) {
       barwidth       = unit(0.35, "cm"),
       barheight      = unit(5, "cm")
     )) +
-    coord_cartesian(ylim = c(40, 100), clip = "on")
+    coord_cartesian(clip = "off")
 }
 
-# Build panels: 0.5, 1, 2, and 5 years of vaccine-induced immunity
+# Build panels: 5, 10, 20, and 50 years of immunity
 get_panel <- function(years) {
   panel_plot_factor(
-    dplyr::filter(mortality_df, dplyr::near(imm_years, years))
+    dplyr::filter(mort_df, dplyr::near(imm_years, years))
   )
 }
 
-pA <- get_panel(0.5)
-pB <- get_panel(1.0)
-pC <- get_panel(2.0)
-pD <- get_panel(5.0)
+pA <- get_panel(5)
+pB <- get_panel(10)
+pC <- get_panel(20)
+pD <- get_panel(50)
 
 # Extract the shared legend before hiding panel legends
 shared_legend <- cowplot::get_legend(pA)
@@ -204,21 +196,21 @@ panels <- cowplot::plot_grid(
   label_y = 0.98,
   align = "hv",
   axis = "tblr",
-  rel_heights = c(0.88, 1)
+  rel_heights = c(0.92, 1)
 )
 
 # Shared legend centered vertically on the right
-figure_5 <- cowplot::plot_grid(
+figure_2 <- cowplot::plot_grid(
   panels,
   shared_legend,
   ncol = 2,
-  rel_widths = c(1, 0.18)
+  rel_widths = c(1, 0.14)
 )
 
-figure_5
+figure_2
 
 # Recommended 2-point outer white border, without changing text sizes.
-figure_export <- ggplotGrob(figure_5)
+figure_export <- ggplotGrob(figure_2)
 figure_export <- gtable::gtable_add_rows(figure_export, unit(2, "pt"), pos = 0)
 figure_export <- gtable::gtable_add_rows(figure_export, unit(2, "pt"), pos = -1)
 figure_export <- gtable::gtable_add_cols(figure_export, unit(2, "pt"), pos = 0)
@@ -228,5 +220,6 @@ dir.create("figures", showWarnings = FALSE, recursive = TRUE)
 
 save_plos(
   plot     = figure_export,
-  filename = "figures/figure5"
+  filename = "figures/figure2"
 )
+
