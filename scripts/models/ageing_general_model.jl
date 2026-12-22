@@ -47,12 +47,28 @@ output_dir  = joinpath(base_dir, "output")
 # Create destination folders if needed
 mkpath(output_dir)
 
-# time-age parameters
-tmin, tmax  = 0.0, 200.0                                   # simulation duration (years)
-amin, amax  = 0.0, 120.0                                   # age range (years)
-da          = 0.1                                          # age discretisation (years)
-age_points  = collect(amin:da:(amax-da))
-n_age       = length(age_points)
+# Default simulation periods (years)
+tmin               = 0.0
+burnin_years       = 195.0
+collection_years   = 5.0
+
+t_collection_start = tmin + burnin_years
+tmax               = t_collection_start + collection_years
+
+# Intervention and demographic timing
+t_vac_start = 0.0
+mu_twarmup  = Inf  # Inf = fixed background mortality
+
+# Background mortality parameters
+mu_a0 = -5.054
+mu_a1 = -0.006121
+mu_a2 = 0.04695
+
+# Age grid
+amin, amax = 0.0, 120.0
+da         = 0.1
+age_points = collect(amin:da:(amax-da))
+n_age      = length(age_points)
 
 # transmission parameters
 beta       = 125.0                                         # transmission rate parameter (modified in sweeps)
@@ -61,14 +77,15 @@ alpha      = 0.02                                          # waning rate post‐
 nu         = 1.0                                           # waning rate post‐vaccination (modified in sweeps)
 force_frac = 0.0                                           # seasonal forcing
 
-# vaccination, births, seeding
-coverage      = 0.8                                        # vaccination fraction (transformed to rate such that coverage is reached in delta_a years)
-delta_a       = 2.0/12.0                                   # age‐width for vaccination campaign (reaching coverage in delta_a years)
-int_a         = 200.0                                      # interval between campaigns
-vac_start     = 45.0                                       # time of first campaign // MEH not consistent
-vac_end       = 150.0                                      # age of last campaign // MEH not consistent
-N0            = 200000                                     # yearly cohort size
-seed_fraction = 0.001                                      # initial fraction infected
+# Age-specific vaccination settings
+coverage = 0.8
+delta_a  = 2.0/12.0  # Vaccination window width in age
+int_a    = 200.0     # Age interval between vaccinations
+vac_end  = 150.0     # Maximum eligible vaccination age
+
+# Births and initial infection seed
+N0            = 200000
+seed_fraction = 0.001
 
 # values for parameter sweep
 beta_vals    = gamma .* R0_vals  # defined by the run script
@@ -87,7 +104,7 @@ rate_per_year = -log(1 - coverage)/delta_a
 
 # initial population distribution; this determines the contact matrix and R0
 # rates obtained from fitting loglinear model to AG2022 data
-function survival_loglinear(age; a0=-5.054, a2=0.04695)
+function survival_loglinear(age; a0=mu_a0, a2=mu_a2)
     return exp(-((10^a0)/(a2*log(10))) * (10^(a2*age) - 1))
 end
 
@@ -128,21 +145,20 @@ contact_matrix = K ./ ρ
 # ifr(age; a=1e-4,b=0.07,c=1e-5) = a*exp(b*age) - c 
 ifr(age; a=1.86e-5, b=0.07, c=1.86e-5) = a*exp(b*age) - c
 
-# new inline mortality function
-@inline function mortality(t::Float64, age::Float64, a0::Float64, a1::Float64, a2::Float64, twarmup::Float64)
-    logm = t < twarmup ?  # 1a*5 is 2025, a1*30 is 2050
-           (a0 + a1*mortality_reference_year_offset + a2*age) :
-           (a0 + a1*mortality_reference_year_offset + a1*(t - twarmup) + a2*age)
-    return 10.0^logm
-end
+# Background mortality
+@inline function mortality(
+    t::Float64, age::Float64,
+    a0::Float64, a1::Float64, a2::Float64,
+    mu_twarmup::Float64
+)
+    elapsed = max(0.0, t - mu_twarmup)
 
-#= mortality rate function
-function mu(t,age; a0=-5.054,a1=-0.006121,a2=0.04695,twarmup=150.0) # NB this matters for cohort vs period YLL
-    #logm = t<twarmup ? a0 + a2*age : a0 + a1*(t-twarmup) + a2*age
-    logm = t<twarmup ? a0 + a1*mortality_reference_year_offset + a2*age : a0 + a1*mortality_reference_year_offset + a1*(t-twarmup) + a2*age # start from 2025
+    logm = a0 +
+           a1 * (mortality_reference_year_offset + elapsed) +
+           a2 * age
+
     return 10.0^logm
 end
-=#
  
 # prepare struct for ODE cache
 struct ODECache
@@ -160,6 +176,7 @@ struct ODECache
     mu_a1::Float64
     mu_a2::Float64
     mu_twarmup::Float64
+    t_vac_start::Float64
 end
 
 # fill ODE cache
@@ -177,10 +194,11 @@ function ODECache(n_age::Int, age_points::Vector{Float64}, da::Float64, N0::Floa
         N0,
         gamma,
         force_frac,
-        -5.054,     # mu_a0
-        -0.006121,  # mu_a1
-        0.04695,    # mu_a2
-        Inf       
+        mu_a0,
+        mu_a1,
+        mu_a2,
+        mu_twarmup,
+        t_vac_start
     )
 end
 
@@ -217,12 +235,13 @@ function f_optim!(du,u,p,t)
     mul!(FOI, contact_matrix, I_div_N)
 
     fsc = 1 + force_frac_c * cos(2π*t)
+    vaccination_active = t >= cache.t_vac_start
     
     # avoid costly ifelse inside the main loop
     @inbounds begin
         age  = age_points_c[1]
         λ    = β * fsc * FOI[1]
-        vr   = vac_rates[1]
+        vr = vaccination_active ? vac_rates[1] : 0.0
         #logm = t < mu_twarmup ? mu_a0 + mu_a1*mortality_reference_year_offset + mu_a2*age : mu_a0 + mu_a1*mortality_reference_year_offset + mu_a1*(t-mu_twarmup) + mu_a2*age
         #μ    = 10.0^logm
         μ = mortality(t, age, mu_a0, mu_a1, mu_a2, mu_twarmup) # still slightly slower than the above, not much

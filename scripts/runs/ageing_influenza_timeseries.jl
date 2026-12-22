@@ -19,11 +19,11 @@ occursin(r"^[A-Za-z0-9_-]+$", output_tag) ||
 
 coverage_campaign = 0.80
 forcing_single    = 0.05
-t_vac_start       = 200.0
 nu_duration       = 1.0 / ν_single
 
 include(joinpath(@__DIR__, "..", "models", "influenza_model.jl"))
 β_single = gamma * R0_single
+t_vac_start       = 200.0
 
 println("Time series: R0=$(R0_single), nu=$(ν_single)/yr, mean duration=$(nu_duration) yr, first age=$(first_age_s), forcing=$(forcing_single), coverage=$(coverage_campaign)")
 

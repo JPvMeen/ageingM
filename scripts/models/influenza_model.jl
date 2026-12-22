@@ -52,7 +52,7 @@ tmax               = t_collection_start + collection_years
 
 # Intervention and demographic timing
 t_vac_start = 0.0
-mu_twarmup          = Inf  # Inf = fixed background mortality
+mu_twarmup  = Inf  # Inf = fixed background mortality
 
 # Demographic scenario
 scenario_year = 2025
