@@ -23,7 +23,12 @@ nu_duration       = 1.0 / ν_single
 
 include(joinpath(@__DIR__, "..", "models", "influenza_model.jl"))
 β_single = gamma * R0_single
-t_vac_start       = 200.0
+
+# Introduce vaccination after burn-in.
+t_vac_start = t_collection_start
+
+# Number of pre-vaccination years to export.
+pre_vac_export_years = 50.0
 
 println("Time series: R0=$(R0_single), nu=$(ν_single)/yr, mean duration=$(nu_duration) yr, first age=$(first_age_s), forcing=$(forcing_single), coverage=$(coverage_campaign)")
 
@@ -39,13 +44,24 @@ nu_tag = "nu_$(nu_value)"
 mask_s = age_mask_from_first(age_points, first_age_s, end_age)
 vac_s  = VacSched(mask_s, rate_in_window, camp_width, camp_phase, t_vac_start)
 
-# solve single scenario with finer output for export: 20 time points per year
+# Solve single scenario with finer output for export: 20 points per year.
 cache_s = ODECache(n_age, age_points, da, N0, gamma, forcing_single)
-dt_out  = 1.0 / 20.0             # 20 points / year
-prob_s  = ODEProblem(f_pde!, u0, (tmin, tmax),
-                     (β_single, ν_single, contact_matrix, cache_s, vac_s, ALPHA_SCHED))
-sol_s   = solve(prob_s, Tsit5(); reltol=1e-4, abstol=1e-6,
-                callback=PositiveDomain(), saveat=dt_out, dense=false)
+alpha_sched_s = make_alpha_sched(tmin, tmax)
+dt_out = 1.0 / 20.0
+
+prob_s = ODEProblem(
+    f_pde!, u0, (tmin, tmax),
+    (β_single, ν_single, contact_matrix, cache_s, vac_s, alpha_sched_s)
+)
+
+sol_s = solve(
+    prob_s, Tsit5();
+    reltol=1e-4,
+    abstol=1e-6,
+    callback=PositiveDomain(),
+    saveat=dt_out,
+    dense=false
+)
 
 # unpack solution matrices
 t     = sol_s.t
@@ -68,14 +84,10 @@ tot_N = tot_S .+ tot_I .+ tot_R .+ tot_V
 # total mortality incidence over time (aggregated over age)
 mort_inc_total = vec(sum(M_mat, dims=2)) .* da   # integral over age
 
-# export last 100 years
-t_start_export = tmax - 100.0           # 100 years before tmax
-idx_sel = findall(t .>= t_start_export)
-
-# with dt_out=1/20, this gives 2001 points
-if length(idx_sel) > 100 * 20
-    idx_sel = idx_sel[2:end]
-end
+# Export the specified period before vaccination and all subsequent years.
+# Exclude the left endpoint, preserving the existing 2,000-point default.
+t_start_export = max(tmin, t_vac_start - pre_vac_export_years)
+idx_sel = findall(t .> t_start_export)
 
 t_sel    = t[idx_sel]
 S_sel    = tot_S[idx_sel]
@@ -99,7 +111,7 @@ CSV.write(joinpath(output_dir,
           "time_series_$(output_tag)_$(fva_tag)_$(R0_tag)_$(nu_tag).csv"),
           df_time)
 
-# take same time points (last 100 years, 20/year)
+# Use the same export interval for the age-time matrix.
 I_sel_full = I_mat[idx_sel, :]
 
 # one age value per year: 120 ages (0..119 years)

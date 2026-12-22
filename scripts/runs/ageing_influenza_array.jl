@@ -24,6 +24,9 @@ isfile(manifest_file) && error("Manifest exists: $(manifest_file)")
 println("Coverage=$(coverage)%, forcing=$(forcing), task=$(task_id), batch=$(batch_id)")
 df = run_influenza_sweep(;
     forcing_values=[forcing],
+    burnin=burnin_years,
+    collection=collection_years,
+    t_vac_start=t_vac_start,
     output_directory=part_dir,
     output_suffix="f$(forcing_tag)"
 )
@@ -35,6 +38,11 @@ manifest = DataFrame(;
     batch_id=[batch_id],
     coverage=[coverage],
     force_frac=[forcing],
+    scenario_year=[scenario_year],
+    burnin_years=[burnin_years],
+    collection_years=[collection_years],
+    t_vac_start=[t_vac_start],
+    mu_twarmup=[mu_twarmup],
     n_beta=[length(beta_vals)],
     n_nu=[length(nu_vals)],
     n_ages=[length(first_age_range)],
