@@ -43,14 +43,31 @@ output_dir  = joinpath(base_dir, "output")
 
 # time-age grid 
 # Default simulation periods (years)
-tmin = 0.0
-burnin_years = 200.0
-collection_years = 50.0
-tmax = tmin + burnin_years + collection_years
-amin, amax  = 0.0, 120.0
-da          = 0.1
-age_points  = collect(amin:da:(amax-da))
-n_age       = length(age_points)
+tmin               = 0.0
+burnin_years       = 200.0
+collection_years   = 50.0
+
+t_collection_start = tmin + burnin_years
+tmax               = t_collection_start + collection_years
+
+# Intervention and demographic timing
+t_vac_start = 0.0
+mu_twarmup          = Inf  # Inf = fixed background mortality
+
+# Demographic scenario
+scenario_year = 2025
+const mortality_reference_year_offset = Float64(scenario_year - 2020)
+
+# Background mortality parameters
+mu_a0 = -5.054
+mu_a1 = -0.006121
+mu_a2 = 0.04695
+
+# Age grid
+amin, amax = 0.0, 120.0
+da         = 0.1
+age_points = collect(amin:da:(amax-da))
+n_age      = length(age_points)
 
 # transmission related parameters
 gamma      = 50.0               # recovery rate (duration: 1 week)
@@ -120,10 +137,17 @@ contact_matrix = K ./ ρ
 ifr(age; a=1.86e-5, b=0.07, c=1.86e-5) = a*exp(b*age) - c
 
 # background mortality 
-@inline function mortality(t::Float64, age::Float64, a0::Float64, a1::Float64,
-                           a2::Float64, twarmup::Float64)
-    logm = t < twarmup ? (a0 + a1*5.0 + a2*age) : (a0 + a1*5.0 + a1*(t - twarmup) + a2*age) #2025
-    #logm = t < twarmup ? (a0 + a1*30.0 + a2*age) : (a0 + a1*30.0 + a1*(t - twarmup) + a2*age) # 2050
+@inline function mortality(
+    t::Float64, age::Float64,
+    a0::Float64, a1::Float64, a2::Float64,
+    mu_twarmup::Float64
+)
+    elapsed = max(0.0, t - mu_twarmup)
+
+    logm = a0 +
+           a1 * (mortality_reference_year_offset + elapsed) +
+           a2 * age
+
     return 10.0^logm
 end
 
@@ -232,10 +256,10 @@ function ODECache(n_age::Int, age_points::Vector{Float64}, da::Float64, N0::Floa
         N0,
         gamma,
         force_frac,
-        -5.054,     # a0
-        -0.006121,  # a1
-        0.04695,    # a2
-        500.0       # warm-up end (years)
+        mu_a0,
+        mu_a1,
+        mu_a2,
+        mu_twarmup
     )
 end
 
@@ -309,22 +333,41 @@ function f_pde!(du, u, p, t)
 end
 
 # life expectancy for YLL calculations, using cohort method
-function life_expectancy(t0, age0, a0, a1, a2, twarmup)
+# Projected mortality for cohort life expectancy
+@inline function cohort_mortality(elapsed, age, a0, a1, a2)
+    logm = a0 +
+           a1 * (mortality_reference_year_offset + elapsed) +
+           a2 * age
+
+    return 10.0^logm
+end
+
+# Remaining cohort life expectancy at the scenario year
+function life_expectancy(age0, a0, a1, a2)
+
     cond_surv(x_age) = begin
-        integral_hz, _ = quadgk(a -> mortality(t0 + (a - age0), a, a0, a1, a2, twarmup),
-                                age0, x_age; rtol=1e-6)
+        integral_hz, _ = quadgk(
+            a -> cohort_mortality(
+                a - age0, a, a0, a1, a2
+            ),
+            age0, x_age;
+            rtol=1e-6
+        )
         return exp(-integral_hz)
     end
-    integral_surv, _ = quadgk(cond_surv, age0, amax; rtol=1e-6)
+
+    integral_surv, _ = quadgk(
+        cond_surv, age0, amax;
+        rtol=1e-6
+    )
+
     return integral_surv
 end
 
-# precalculate life expectancy at each age point at tmax
-function make_life_exp(t_end)
+# Precompute cohort life expectancy on the age grid
+function make_life_exp()
     return [
-        life_expectancy(
-            t_end, a, -5.054, -0.006121, 0.04695, 500.0
-        )
+        life_expectancy(a, mu_a0, mu_a1, mu_a2)
         for a in age_points
     ]
 end
@@ -349,10 +392,11 @@ function run_one!(
     ν::Float64,
     first_age::Float64,
     forcing::Float64;
-    t_end::Float64 = tmax,
-    t_start_avg::Float64 = tmin + burnin_years,
+    t_collection_start::Float64 = tmin + burnin_years,
+    t_end::Float64 = t_collection_start + collection_years,
+    t_vac_start::Float64 = t_vac_start,
     alpha_sched = make_alpha_sched(tmin, t_end),
-    life_exp = make_life_exp(t_end)
+    life_exp = make_life_exp()
 )
 
     # Vaccination schedule
@@ -365,7 +409,7 @@ function run_one!(
         rate_in_window,
         camp_width,
         camp_phase,
-        tmin
+        t_vac_start
     )
 
     cache = ODECache(
@@ -395,7 +439,7 @@ function run_one!(
     )
 
     # Select the collection period
-    idx_collection = findall(t -> t ≥ t_start_avg, sol.t)
+    idx_collection = findall(t -> t ≥ t_collection_start, sol.t)
 
     # Initialize outcome vectors
     mort_vals = Float64[]
@@ -463,6 +507,7 @@ function run_influenza_sweep(;
     first_ages = first_age_range,
     burnin = burnin_years,
     collection = collection_years,
+    t_vac_start = t_vac_start,
     output_directory = output_dir,
     output_suffix = nothing
 )
@@ -478,12 +523,12 @@ function run_influenza_sweep(;
         error("Collection period must be finite and positive")
 
     # Simulation horizon
-    t_start_avg = tmin + burnin
-    t_end = t_start_avg + collection
+    t_collection_start = tmin + burnin
+    t_end = t_collection_start + collection
 
     # Shared objects, calculated once per sweep
     alpha_sched = make_alpha_sched(tmin, t_end)
-    life_exp = make_life_exp(t_end)
+    life_exp = make_life_exp()
 
     mkpath(output_directory)
 
@@ -508,11 +553,13 @@ function run_influenza_sweep(;
     println("R0 values:            ", beta_values ./ gamma)
     println("Immunity durations:   ", 1.0 ./ nu_values)
     println("Vaccination ages:     ", first_ages)
+    println("Vaccination start:    ", t_vac_start)
+    println("Mortality reference:  ", scenario_year)
+    println("Mortality warm-up:    ", mu_twarmup)
     println("Burn-in period:       ", burnin, " years")
     println("Collection period:    ", collection, " years")
+    println("Collection interval:  ", t_collection_start, "–", t_end)
     println("Total simulation:     ", t_end - tmin, " years")
-    println("Collection interval:  ", t_start_avg, "–", t_end)
-    println("Total simulations:    ", length(param_sets))
     println("========================================")
 
     # Output filenames
@@ -526,12 +573,12 @@ function run_influenza_sweep(;
 
     mortality_file = joinpath(
         output_directory,
-        "mortality_influenza_2025_v$(collection_tag)_forcing_sweep_coverage$(coverage_tag)_$(suffix).csv"
+        "mortality_influenza_$(scenario_year)_v$(collection_tag)_forcing_sweep_coverage$(coverage_tag)_$(suffix).csv"
     )
 
     yll_file = joinpath(
         output_directory,
-        "yll_influenza_2025_v$(collection_tag)_forcing_sweep_coverage$(coverage_tag)_$(suffix).csv"
+        "yll_influenza_$(scenario_year)_v$(collection_tag)_forcing_sweep_coverage$(coverage_tag)_$(suffix).csv"
     )
 
     # Prevent overwriting array-task outputs
@@ -558,10 +605,11 @@ function run_influenza_sweep(;
             ν,
             a0,
             forcing;
-            t_end=t_end,
-            t_start_avg=t_start_avg,
-            alpha_sched=alpha_sched,
-            life_exp=life_exp
+            t_end = t_end,
+            t_collection_start = t_collection_start,
+            t_vac_start = Float64(t_vac_start),
+            alpha_sched = alpha_sched,
+            life_exp = life_exp
         )
 
         next!(prog)
