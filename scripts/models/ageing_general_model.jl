@@ -262,7 +262,7 @@ function f_optim!(du,u,p,t)
     @inbounds for i in 2:n_age_c # better berhaps: @inboudns @simd to parallelise the loop
         age  = age_points_c[i]
         λ    = β * fsc * FOI[i]
-        vr   = vac_rates[i]
+        vr = vaccination_active ? vac_rates[i] : 0.0
         #logm = t < mu_twarmup ? mu_a0 + mu_a1*mortality_reference_year_offset + mu_a2*age : mu_a0 + mu_a1*mortality_reference_year_offset + mu_a1*(t-mu_twarmup) + mu_a2*age
         #μ    = 10.0^logm
         μ = mortality(t, age, mu_a0, mu_a1, mu_a2, mu_twarmup)
@@ -283,19 +283,46 @@ function f_optim!(du,u,p,t)
 end
 
 # cohort life expectancy based on mu(t,a) from current time to end of life
-function life_expectancy(t0, age0, a0, a1, a2, twarmup)
+# Projected mortality for cohort life expectancy
+@inline function cohort_mortality(elapsed, age, a0, a1, a2)
+    logm = a0 +
+           a1 * (mortality_reference_year_offset + elapsed) +
+           a2 * age
+
+    return 10.0^logm
+end
+
+# Remaining cohort life expectancy at the scenario year
+function life_expectancy(age0, a0, a1, a2)
+
     cond_surv(x_age) = begin
-        integral_hz, _ = quadgk(a -> mortality(t0 + (a - age0), a, a0, a1, a2, twarmup),
-                                age0, x_age; rtol=1e-6)
+        integral_hz, _ = quadgk(
+            a -> cohort_mortality(
+                a - age0, a, a0, a1, a2
+            ),
+            age0, x_age;
+            rtol=1e-6
+        )
         return exp(-integral_hz)
     end
-    integral_surv, _ = quadgk(cond_surv, age0, amax; rtol=1e-6)
+
+    integral_surv, _ = quadgk(
+        cond_surv, age0, amax;
+        rtol=1e-6
+    )
+
     return integral_surv
 end
 
-# precompute life expectancy at tmax (on the grid)
-#life_exp = [life_expectancy(tmax, a) for a in age_points]
-life_exp = [life_expectancy(0.0, a, -5.054, -0.006121, 0.04695, 150.0) for a in age_points]
+# Precompute cohort life expectancy on the age grid
+function make_life_exp()
+    return [
+        life_expectancy(a, mu_a0, mu_a1, mu_a2)
+        for a in age_points
+    ]
+end
+
+life_exp = make_life_exp()
 
 # seasonal forcing function 
 forcing(t) = 1 + force_frac*cos(2π*t)
@@ -326,28 +353,58 @@ function get_vac_rate_vec(vac_ages::Vector{Float64})
 end
 
 # function for parameter sweep with threads - now from Maikel 
-function run_one!(β::Float64, vac_start::Float64, α::Float64)
-    ν = 2 * α # vaccination rate
-    vac_rates = get_vac_rate_vec(collect(vac_start:int_a:vac_end))
-    cache = ODECache(n_age, age_points, da, Float64(N0), gamma, force_frac)  # per-thread cache
-    prob = ODEProblem(f_optim!, u0, (tmin, tmax), (β, vac_rates, α, ν, contact_matrix, cache))
-    # try to avoid callbacks: 
-    #prob = ODEProblem(f_optim!, u0, (tmin, tmax), (β, vac_rates, α, ν, contact_matrix, cache); isoutofdomain = (u,p,t)->any(u .< 0))
-    sol  = solve(prob, Tsit5(); reltol=1e-4, abstol=1e-6,
-                 callback=PositiveDomain(), saveat=da, dense=false)
-    t_start_avg = tmax - 5
-    idx_last5y = findall(t -> t ≥ t_start_avg, sol.t)
+function run_one!(β::Float64, vac_age::Float64, α::Float64)
+
+    ν = 2 * α  # Vaccine immunity waning rate
+
+    vac_rates = get_vac_rate_vec(
+        collect(vac_age:int_a:vac_end)
+    )
+
+    cache = ODECache(
+        n_age, age_points, da,
+        Float64(N0), gamma, force_frac
+    )
+
+    prob = ODEProblem(
+        f_optim!, u0, (tmin, tmax),
+        (β, vac_rates, α, ν, contact_matrix, cache)
+    )
+
+    sol = solve(
+        prob, Tsit5();
+        reltol=1e-4,
+        abstol=1e-6,
+        callback=PositiveDomain(),
+        saveat=da,
+        dense=false
+    )
+
+    # Select the collection period
+    idx_collection = findall(
+        t -> t ≥ t_collection_start, sol.t
+    )
+
     mort_vals = Float64[]
-    yll_vals  = Float64[] 
-    for i in idx_last5y
+    yll_vals  = Float64[]
+
+    for i in idx_collection
         u = sol.u[i]
         I = u[n_age+1:2*n_age]
+
         M = gamma .* (I .* ifr.(age_points))
+
         push!(mort_vals, sum(M) * da)
-        push!(yll_vals,  sum(M .* life_exp) * da)
+        push!(yll_vals, sum(M .* life_exp) * da)
     end
-    (beta=β, vac_age=vac_start, alpha=α,
-     total_mortality=mean(mort_vals), total_yll=mean(yll_vals))
+
+    return (
+        beta = β,
+        vac_age = vac_age,
+        alpha = α,
+        total_mortality = mean(mort_vals),
+        total_yll = mean(yll_vals)
+    )
 end
 
 
@@ -390,3 +447,21 @@ function run_general_sweep()
     # goodbye
     println("finished parameter sweeps")
 end
+
+println("========================================")
+println("General parameter sweep")
+println("========================================")
+println("Vaccination coverage: ", coverage)
+println("R0 values:            ", R0_vals)
+println("Natural immunity:     ", 1.0 ./ alpha_vals)
+println("Vaccine immunity:     ", 1.0 ./ (2 .* alpha_vals))
+println("Vaccination ages:     ", vac_age_vals)
+println("Vaccination start:    ", t_vac_start)
+println("Mortality reference:  ", scenario_year)
+println("Mortality warm-up:    ", mu_twarmup)
+println("Burn-in period:       ", burnin_years, " years")
+println("Collection period:    ", collection_years, " years")
+println("Collection interval:  ", t_collection_start, "–", tmax)
+println("Total simulation:     ", tmax - tmin, " years")
+println("Total simulations:    ", length(param_sets))
+println("========================================")
