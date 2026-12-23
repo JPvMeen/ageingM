@@ -599,7 +599,7 @@ function run_influenza_sweep(;
 
     mortality_file = joinpath(
         output_directory,
-        "mortality_influenza_$(scenario_year)_v$(collection_tag)_forcing_sweep_coverage$(coverage_tag)_$(seed_tag)_$(suffix).csv"
+        "mortality_influenza_$(scenario_year)_v$(collection_tag)_forcing_sweep_coverage$(coverage_tag)_$(suffix).csv"
     )
 
     yll_file = joinpath(
