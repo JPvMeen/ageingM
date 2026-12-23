@@ -25,8 +25,8 @@ esac
 
 cd "$(dirname "$0")"
 
-array_script="test_ageing_influenza_array.sh"
-merge_script="test_merge_influenza_sweeps.sh"
+array_script="worker_influenza_array.sh"
+merge_script="worker_influenza_merge.sh"
 run_script="scripts/runs/ageing_influenza_array.jl"
 
 mkdir -p logs output/array_parts/plans

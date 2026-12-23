@@ -83,8 +83,8 @@ The default 30% or 80% vaccination-coverage forcing sweep still uses six
 array tasks (one per forcing amplitude), with four Julia threads per task:
 
 ```bash
-bash submit_influenza_array.sh 80
-bash submit_influenza_array.sh 30
+bash submit_influenza_forcing_array.sh 80
+bash submit_influenza_forcing_array.sh 30
 ```
 
 Choose any of the five sweep vectors to split on, or a comma-separated
@@ -95,26 +95,22 @@ from their Cartesian product; each task runs the remaining parameter grid.
 For example, to run the five-seed experiment at 5% seasonal forcing:
 
 ```bash
-INFLUENZA_FORCING_VALUES=0.05 \
-INFLUENZA_ALPHA_SEEDS=97,98,99,100,101 \
-bash submit_influenza_array.sh 80 alpha_seeds
+bash submit_influenza_seeds_array.sh 80
 ```
 
-To split the same experiment into 30 tasks (five seeds × six waning rates):
-
-```bash
-INFLUENZA_FORCING_VALUES=0.05 \
-INFLUENZA_ALPHA_SEEDS=97,98,99,100,101 \
-bash submit_influenza_array.sh 80 alpha_seeds,nu_values
-```
+To split the same experiment into 30 tasks (five seeds × six waning rates),
+set `export INFLUENZA_SPLIT_ON="alpha_seeds,nu_values"` in the experiment
+configuration at the top of `submit_influenza_seeds_array.sh`.
 
 The default vectors and simulation periods live in
 `scripts/runs/ageing_influenza_array.jl`. Any of the five vectors can also
 be overridden using `INFLUENZA_<UPPERCASE_KEY>` with comma-separated
 values. In particular, `beta_values` denotes transmission rates (not R0),
 and `nu_values` denotes vaccine-immunity waning rates (not durations).
-By default, at most three tasks run concurrently; change this with
-`INFLUENZA_MAX_PARALLEL` (subject to cluster array limits).
+The forcing and seed submission scripts set at most three and five tasks
+concurrently, respectively. Change `max_parallel` in the submission script
+(subject to cluster array limits). Both launch the shared workers
+`worker_influenza_array.sh` and `worker_influenza_merge.sh`.
 
 Each submission freezes its coverage, full grid, split dimensions and
 simulation settings in a TOML manifest before submitting the array.

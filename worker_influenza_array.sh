@@ -9,7 +9,7 @@
 #SBATCH --output=logs/influenza_array_%A_%a.log
 
 set -euo pipefail
-: "${INFLUENZA_PLAN:?Submit with submit_influenza_array.sh}"
+: "${INFLUENZA_PLAN:?Missing batch manifest; submit with an influenza array submission script}"
 : "${SLURM_ARRAY_JOB_ID:?Run as a Slurm job array}"
 : "${SLURM_ARRAY_TASK_ID:?Missing Slurm array task index}"
 
