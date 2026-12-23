@@ -174,7 +174,7 @@ end
     return as.rates[s]
 end
 
-function make_alpha_sched(tmin, tmax; seed=97)
+function make_alpha_sched(tmin, tmax; seed=alpha_seed)
     season_edges = collect(
         (tmin - 3.0/12.0):1.0:(tmax + 9.0/12.0)
     )
@@ -395,7 +395,8 @@ function run_one!(
     t_collection_start::Float64 = tmin + burnin_years,
     t_end::Float64 = t_collection_start + collection_years,
     t_vac_start::Float64 = t_vac_start,
-    alpha_sched = make_alpha_sched(tmin, t_end),
+    alpha_seed::Int = alpha_seed,
+    alpha_sched = make_alpha_sched(tmin, t_end, seed=alpha_seed),
     life_exp = make_life_exp()
 )
 
@@ -505,6 +506,7 @@ function run_influenza_sweep(;
     beta_values = beta_vals,
     nu_values = nu_vals,
     first_ages = first_age_range,
+    alpha_seeds = [97],
     burnin = burnin_years,
     collection = collection_years,
     t_vac_start = t_vac_start,
@@ -522,12 +524,26 @@ function run_influenza_sweep(;
     isfinite(collection) && collection > 0.0 ||
         error("Collection period must be finite and positive")
 
+    # Validate seeds
+    seeds = Int.(collect(alpha_seeds))
+
+    isempty(seeds) &&
+        error("At least one seed must be supplied")
+
+    length(unique(seeds)) == length(seeds) ||
+        error("Seeds must be unique")
+
     # Simulation horizon
     t_collection_start = tmin + burnin
     t_end = t_collection_start + collection
 
-    # Shared objects, calculated once per sweep
-    alpha_sched = make_alpha_sched(tmin, t_end)
+    # Precompute natural immunity schedule for each seed
+    alpha_schedules = Dict(
+        seed => make_alpha_sched(tmin, t_end; seed=seed)
+        for seed in seeds
+    )
+
+    # Shared cohort life expectancy
     life_exp = make_life_exp()
 
     mkpath(output_directory)
@@ -537,11 +553,18 @@ function run_influenza_sweep(;
 
     # Generate parameter combinations
     param_sets = [
-        (Float64(β), Float64(ν), Float64(a0), Float64(forcing))
+        (
+            Float64(β),
+            Float64(ν),
+            Float64(a0),
+            Float64(forcing),
+            seed
+        )
         for forcing in forcing_values
         for β in beta_values
         for ν in nu_values
         for a0 in first_ages
+        for seed in seeds
     ]
 
     # Simulation information
@@ -552,6 +575,8 @@ function run_influenza_sweep(;
     println("Seasonal forcing:     ", forcing_values)
     println("R0 values:            ", beta_values ./ gamma)
     println("Immunity durations:   ", 1.0 ./ nu_values)
+    println("Number of seeds:      ", length(seeds))
+    println("Natural immunity seeds: ", seeds)
     println("Vaccination ages:     ", first_ages)
     println("Vaccination start:    ", t_vac_start)
     println("Mortality reference:  ", scenario_year)
@@ -560,6 +585,7 @@ function run_influenza_sweep(;
     println("Collection period:    ", collection, " years")
     println("Collection interval:  ", t_collection_start, "–", t_end)
     println("Total simulation:     ", t_end - tmin, " years")
+    println("Total runs:           ", length(param_sets))
     println("========================================")
 
     # Output filenames
@@ -567,13 +593,13 @@ function run_influenza_sweep(;
         string(Int(collection)) : string(collection)
 
     coverage_tag = Int(round(100 * coverage_campaign))
-    
+
     suffix = isnothing(output_suffix) ?
         stamp : string(output_suffix)
 
     mortality_file = joinpath(
         output_directory,
-        "mortality_influenza_$(scenario_year)_v$(collection_tag)_forcing_sweep_coverage$(coverage_tag)_$(suffix).csv"
+        "mortality_influenza_$(scenario_year)_v$(collection_tag)_forcing_sweep_coverage$(coverage_tag)_$(seed_tag)_$(suffix).csv"
     )
 
     yll_file = joinpath(
@@ -581,11 +607,9 @@ function run_influenza_sweep(;
         "yll_influenza_$(scenario_year)_v$(collection_tag)_forcing_sweep_coverage$(coverage_tag)_$(suffix).csv"
     )
 
-    # Prevent overwriting array-task outputs
-    if !isnothing(output_suffix) &&
-       (isfile(mortality_file) || isfile(yll_file))
-
-        error("Partial sweep result already exists for $(suffix). Inspect or remove it before retrying.")
+    # Prevent overwriting existing results
+    if isfile(mortality_file) || isfile(yll_file)
+        error("Sweep results already exist. Inspect or remove before retrying.")
     end
 
     # Run simulations
@@ -598,7 +622,7 @@ function run_influenza_sweep(;
 
     tuples = ThreadsX.map(enumerate(param_sets)) do (i, ps)
 
-        β, ν, a0, forcing = ps
+        β, ν, a0, forcing, seed = ps
 
         result = run_one!(
             β,
@@ -608,13 +632,13 @@ function run_influenza_sweep(;
             t_end = t_end,
             t_collection_start = t_collection_start,
             t_vac_start = Float64(t_vac_start),
-            alpha_sched = alpha_sched,
+            alpha_sched = alpha_schedules[seed],
             life_exp = life_exp
         )
 
         next!(prog)
 
-        result
+        merge(result, (seed = seed,))
     end
 
     df = DataFrame(tuples)
@@ -627,6 +651,7 @@ function run_influenza_sweep(;
         :nu_duration_years,
         :first_age,
         :force_frac,
+        :seed,
         :total_mortality
     )
 
@@ -638,6 +663,7 @@ function run_influenza_sweep(;
         :nu_duration_years,
         :first_age,
         :force_frac,
+        :seed,
         :total_yll
     )
 
