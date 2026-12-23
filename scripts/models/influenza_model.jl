@@ -164,7 +164,7 @@ struct AlphaSched
     rates::Vector{Float64}   # α per season (length NSEAS)
 end
 
-function build_alpha_sched(edges::Vector{Float64}; seed::Int=97)
+function build_alpha_sched(edges::Vector{Float64}; seed::Int=alpha_seed)
     rng = MersenneTwister(seed)
     durations = rand(rng, Uniform(2.0, 7.0), length(edges)-1) # years
     rates = 1.0 ./ durations
@@ -509,7 +509,7 @@ function run_influenza_sweep(;
     beta_values = beta_vals,
     nu_values = nu_vals,
     first_ages = first_age_range,
-    alpha_seeds = alpha_seed,
+    alpha_seeds = [alpha_seed],
     burnin = burnin_years,
     collection = collection_years,
     t_vac_start = t_vac_start,
