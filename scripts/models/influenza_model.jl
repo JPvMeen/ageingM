@@ -93,6 +93,9 @@ nu_durations = [0.25, 0.5, 1.0, 2.0, 3.0, 5.0] # influenza scenario
 # nu_durations = [1.0, 2.0, 3.0, 4.0, 5.0, 10.0, 20.0, 50.0, 100.0] # general one-off
 nu_vals      = 1.0 ./ nu_durations
 
+# natural immunity durations seed
+alpha_seed = 97
+
 # survival (scaled) used for initial age-density and to weight contact matrix
 function survival_loglinear(age; a0=-5.054, a2=0.04695)
     return exp(-((10.0^a0)/(a2*log(10.0))) * (10.0^(a2*age) - 1.0))
@@ -506,7 +509,7 @@ function run_influenza_sweep(;
     beta_values = beta_vals,
     nu_values = nu_vals,
     first_ages = first_age_range,
-    alpha_seeds = [97],
+    alpha_seeds = alpha_seed,
     burnin = burnin_years,
     collection = collection_years,
     t_vac_start = t_vac_start,
