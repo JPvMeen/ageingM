@@ -15,10 +15,6 @@ merge_script="test_merge_influenza_sweeps.sh"
 for script in "$array_script" "$merge_script"; do
     [[ -f "$script" ]] || { echo "Missing Slurm script: $script" >&2; exit 2; }
 done
-echo "Git revision: $(git rev-parse HEAD 2>/dev/null || printf 'unknown')"
-if git rev-parse --is-inside-work-tree >/dev/null 2>&1 && ! git diff --quiet HEAD --; then
-    echo "Warning: tracked working tree differs from HEAD" >&2
-fi
 mkdir -p logs output/forcing_parts
 max_parallel="${INFLUENZA_MAX_PARALLEL:-3}"
 [[ "$max_parallel" =~ ^[1-6]$ ]] || { echo "INFLUENZA_MAX_PARALLEL must be an integer from 1 to 6" >&2; exit 2; }

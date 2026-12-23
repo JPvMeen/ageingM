@@ -13,10 +13,6 @@ set -euo pipefail
 run_script="scripts/runs/ageing_influenza_coverage30.jl"
 [[ -f "$run_script" ]] || { echo "Missing run script: $run_script" >&2; exit 2; }
 echo "Run script: $run_script"
-echo "Git revision: $(git rev-parse HEAD 2>/dev/null || printf 'unknown')"
-if git rev-parse --is-inside-work-tree >/dev/null 2>&1 && ! git diff --quiet HEAD --; then
-    echo "Warning: tracked working tree differs from HEAD" >&2
-fi
 
 echo "Job started at: $(date)"
 echo "Running on: $(hostname)"
