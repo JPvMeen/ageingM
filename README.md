@@ -77,47 +77,84 @@ Rscript scripts/figure/Figure4.R
 For the old general-scenario Julia diagnostic plots, an optional standalone `scripts/figure/ageing_general_diagnostics.jl` script is available. It is not executed by the general parameter sweeps.
 
 
-### Parallel influenza forcing sweeps (Slurm)
+### Parallel influenza parameter sweeps (Slurm)
 
-For full 30% or 80% vaccination-coverage forcing sweeps, submit a Slurm array
-from the repository root:
+The default 30% or 80% vaccination-coverage forcing sweep still uses six
+array tasks (one per forcing amplitude), with four Julia threads per task:
 
 ```bash
 bash submit_influenza_array.sh 80
 bash submit_influenza_array.sh 30
 ```
 
-Each submission creates a six-task Slurm array (one task per seasonal forcing:
-0, 0.05, 0.10, 0.15, 0.20, 0.30) with four Julia threads per task.
-By default, at most three tasks are run concurrently. To lower concurrency:
+Choose any of the five sweep vectors to split on, or a comma-separated
+combination of them: `forcing_values`, `beta_values`, `nu_values`,
+`first_ages`, and `alpha_seeds`. The number of array tasks is determined
+from their Cartesian product; each task runs the remaining parameter grid.
+
+For example, to run the five-seed experiment at 5% seasonal forcing:
 
 ```bash
-INFLUENZA_MAX_PARALLEL=2 bash submit_influenza_array.sh 80
+INFLUENZA_FORCING_VALUES=0.05 \
+INFLUENZA_ALPHA_SEEDS=97,98,99,100,101 \
+bash submit_influenza_array.sh 80 alpha_seeds
 ```
 
-Each array job has its own batch ID, with intermediate CSVs and task manifests in
-`output/forcing_parts/coverage80_batch<array_job_id>/` (or `coverage30`).
-This prevents mixing different batches, and the merge script checks each
-manifest, parameter grid, row count, forcing value, and duplicate keys.
+To split the same experiment into 30 tasks (five seeds × six waning rates):
 
-A separate Slurm merge job is submitted with an `afterok` dependency:
-**it only starts after every array task succeeds**. Its outputs are
+```bash
+INFLUENZA_FORCING_VALUES=0.05 \
+INFLUENZA_ALPHA_SEEDS=97,98,99,100,101 \
+bash submit_influenza_array.sh 80 alpha_seeds,nu_values
+```
+
+The default vectors and simulation periods live in
+`scripts/runs/ageing_influenza_array.jl`. Any of the five vectors can also
+be overridden using `INFLUENZA_<UPPERCASE_KEY>` with comma-separated
+values. In particular, `beta_values` denotes transmission rates (not R0),
+and `nu_values` denotes vaccine-immunity waning rates (not durations).
+By default, at most three tasks run concurrently; change this with
+`INFLUENZA_MAX_PARALLEL` (subject to cluster array limits).
+
+Each submission freezes its coverage, full grid, split dimensions and
+simulation settings in a TOML manifest before submitting the array.
+Intermediate CSVs, the manifest and task completion records are stored in
+`output/array_parts/coverage80_batch<array_job_id>/` (or `coverage30`).
+The original manifest used by workers is retained under
+`output/array_parts/plans/`. Changes to the model file after submission
+cause workers to stop rather than mix model versions.
+
+A separate Slurm merge job has an `afterok` dependency, so it only starts
+after every task succeeds. The merge validates the exact parameter grid
+(including seeds) for both outcomes and writes:
 
 ```text
 output/mortality_influenza_2025_v50_forcing_sweep_coverage80_batch<array_job_id>.csv
 output/yll_influenza_2025_v50_forcing_sweep_coverage80_batch<array_job_id>.csv
 ```
 
-The combined CSVs retain the existing model's column names and all six forcing
-levels. The `batch<array_job_id>` suffix avoids replacing previous datasets.
-Figure 5 and Figure 6 currently read older, fixed filenames; when using a new
-combined dataset, update the R CSV path and filter to `force_frac == 0.05`
-before computing relative mortality. Keep the no-vaccination baseline
-(`first_age == 200`) within that forcing level.
+For manual merging (also supported for legacy forcing-only batches):
+
+```bash
+julia --project=. scripts/runs/merge_influenza_sweeps.jl 80 <array_job_id>
+```
+
+The merged CSVs retain the individual seed results; no averaging is done
+during merging. When analysing multiple seeds in R, match the
+no-vaccination baseline (`first_age == 200`) within each forcing, beta,
+waning rate and seed before calculating relative outcomes. Figure 5 and
+Figure 6 currently use older fixed filenames and require corresponding
+adjustments before plotting multi-seed data.
+
+Run the small partitioning and merge tests (no ODE simulations):
+
+```bash
+julia --project=. test/influenza_array.jl
+```
 
 The existing single-job scripts `test_ageing_influenza_coverage30.sh` and
-`test_ageing_influenza_coverage80.sh` remain available as before. The Slurm
-array and merge scripts do **not** generate figures or time-series CSVs.
+`test_ageing_influenza_coverage80.sh` remain available. Array and merge
+scripts do not generate figures or time-series CSVs.
 
 ### Parameterized influenza time-series simulations
 

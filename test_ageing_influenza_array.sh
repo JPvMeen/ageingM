@@ -9,7 +9,7 @@
 #SBATCH --output=logs/influenza_array_%A_%a.log
 
 set -euo pipefail
-: "${INFLUENZA_COVERAGE:?Set INFLUENZA_COVERAGE to 30 or 80}"
+: "${INFLUENZA_PLAN:?Submit with submit_influenza_array.sh}"
 : "${SLURM_ARRAY_JOB_ID:?Run as a Slurm job array}"
 : "${SLURM_ARRAY_TASK_ID:?Missing Slurm array task index}"
 
@@ -21,7 +21,7 @@ export OPENBLAS_NUM_THREADS=1
 export JULIA_CPU_TARGET=generic
 export JULIA_NUM_PRECOMPILE_TASKS=1
 
-echo "Start: $(date); host: $(hostname); coverage: ${INFLUENZA_COVERAGE}%; forcing task: ${SLURM_ARRAY_TASK_ID}; batch: ${SLURM_ARRAY_JOB_ID}"
+echo "Start: $(date); host: $(hostname); plan: ${INFLUENZA_PLAN}; task: ${SLURM_ARRAY_TASK_ID}; batch: ${SLURM_ARRAY_JOB_ID}"
 srun "$HOME/.juliaup/bin/julia" \
     --startup-file=no \
     --project=. \
